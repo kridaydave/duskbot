@@ -446,3 +446,66 @@ describe("Escape", () => {
     expect(document.activeElement).toBe(opener);
   });
 });
+
+describe("the room's conversations", () => {
+  const task = (threadId: string, title: string, order: number, extra: Partial<NonNullable<Group["tasks"]>[number]> = {}) => ({
+    threadId, title, createdAt: 1, lastThreadOrderAt: order, ...extra,
+  });
+  const withConversations = (patch: Partial<Group> = {}) => room({
+    tasks: [
+      task("desk-thread", "Desk HQ", 3),
+      task("hiring", "Hiring round", 2),
+      task("vendors", "Vendor shortlist", 1, { archivedAt: 5 }),
+    ],
+    ...patch,
+  });
+  const listed = () => [...document.querySelectorAll("[data-conversation]")].map((row) => row.getAttribute("data-conversation"));
+  const conversationRow = (threadId: string) => $(`[data-conversation="${threadId}"] [data-sidebar-thread-row]`);
+
+  beforeEach(() => {
+    fixture.api.mockResolvedValue({ messages: [], activeLeafId: null });
+  });
+
+  it("lists the room's conversations in the panel, the open one marked, with the archived ones folded away", () => {
+    render(withConversations());
+    expect($('[data-panel-card="conversations"]')?.getAttribute("aria-label")).toBe("Conversations");
+    expect(listed()).toEqual(["desk-thread", "hiring"]);
+    expect(conversationRow("desk-thread")?.getAttribute("aria-current")).toBe("page");
+    expect(conversationRow("hiring")?.getAttribute("aria-current")).toBeNull();
+    expect($("[data-conversations-archived]")?.textContent).toBe("Archived (1)");
+    expect($("[data-conversations-new]")?.textContent).toBe("New conversation");
+  });
+
+  it("opens a conversation in the room", () => {
+    render(withConversations());
+    click(conversationRow("hiring"));
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "switchGroupTask", groupId: "desk", threadId: "hiring" });
+  });
+
+  it("starts a new conversation in the room", () => {
+    render(withConversations());
+    click($("[data-conversations-new]"));
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "newGroupTask", groupId: "desk" });
+  });
+
+  it("pins and archives the room's conversations from the row menu", () => {
+    render(withConversations());
+    click($('[aria-label="Actions for Hiring round"]'));
+    const overlay = document.querySelector('[data-thread-overlay][aria-label="Actions for Hiring round"]')!;
+    click([...overlay.querySelectorAll("button")].find((button) => button.textContent === "Pin") ?? null);
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "pinGroupTask", groupId: "desk", threadId: "hiring", pinned: true, title: "Hiring round" });
+    fixture.dispatch.mockReset();
+    click($('[aria-label="Actions for Hiring round"]'));
+    click([...document.querySelector('[data-thread-overlay][aria-label="Actions for Hiring round"]')!.querySelectorAll("button")]
+      .find((button) => button.textContent === "Archive") ?? null);
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "archiveGroupTask", groupId: "desk", threadId: "hiring", archivedAt: expect.any(Number) });
+  });
+
+  it("offers nothing to list while the room keeps one conversation, but still starts another", () => {
+    render(room());
+    expect(listed()).toEqual([]);
+    expect($("[data-conversations-search]")).toBeNull();
+    click($("[data-conversations-new]"));
+    expect(fixture.dispatch).toHaveBeenCalledWith({ type: "newGroupTask", groupId: "desk" });
+  });
+});
